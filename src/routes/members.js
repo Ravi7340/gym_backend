@@ -218,4 +218,84 @@ router.delete('/:id', authorize(ROLES.ORG_ADMIN, ROLES.BRANCH_MANAGER), (req, re
   res.json(removed);
 });
 
+// ---- Payment reminder over WhatsApp ----------------------------------------
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const DEFAULT_REMINDER =
+  'Hi {{name}}, this is a reminder from {{gym}}: a payment of {{amount}} for your {{plan}} membership is due{{due}}. Please clear it at the front desk or reply here to pay online. Thank you! 💪';
+
+// Digits only, with India's country code added to bare 10-digit numbers.
+const waNumber = (mobile = '') => {
+  const d = String(mobile).replace(/\D/g, '');
+  return d.length === 10 ? `91${d}` : d;
+};
+
+// Sends through the WhatsApp Business Cloud API when the server is configured
+// with WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID; returns false otherwise.
+async function sendViaCloudApi(to, text) {
+  const token = process.env.WHATSAPP_TOKEN;
+  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !phoneId) return false;
+  const r = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } }),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err?.error?.message || `WhatsApp API error (${r.status})`);
+  }
+  return true;
+}
+
+// POST /api/members/:id/payment-reminder
+// Builds the reminder, logs it to notification history and delivers it:
+// via the Cloud API if configured, else returns a wa.me link for staff to send.
+router.post('/:id/payment-reminder', authorize(...WRITE), async (req, res) => {
+  const m = db.members.find((x) => x.id === req.params.id);
+  if (!m || !canAccess(m, req.user)) return res.status(404).json({ message: 'Not found' });
+
+  const org = db.organizations.find((o) => o.id === m.orgId);
+  const orgPlan = db.plans.find((p) => p.id === org?.planId);
+  if (orgPlan && !orgPlan.features?.whatsapp) {
+    return res.status(403).json({ message: 'WhatsApp reminders are not included in your subscription plan.' });
+  }
+  const to = waNumber(m.mobile);
+  if (to.length < 10) return res.status(400).json({ message: `${m.name} has no valid mobile number.` });
+
+  // Amount: outstanding pending payments, else the plan's renewal cost.
+  const plan = db.membershipPlans.find((p) => p.id === m.membershipPlanId);
+  const pending = db.payments.filter((p) => p.memberId === m.id && p.status === 'pending');
+  const amount = pending.length
+    ? pending.reduce((sum, p) => sum + Number(p.amount || 0), 0)
+    : plan ? plan.monthlyFee * plan.durationMonths : 0;
+
+  const daysLeft = m.membershipEnd ? Math.ceil((new Date(m.membershipEnd) - Date.now()) / 86400000) : null;
+  const due = daysLeft === null ? '' : daysLeft < 0 ? ` (membership expired on ${new Date(m.membershipEnd).toLocaleDateString('en-IN')})`
+    : daysLeft === 0 ? ' today' : ` in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
+
+  const tpl = db.notificationTemplates.find((t) => t.key === 'payment_reminder' && t.channel === 'WhatsApp');
+  const vars = { name: m.name, gym: org?.name || 'your gym', amount: inr(amount), plan: plan?.name || m.membershipType || 'gym', due };
+  const message = (req.body?.message || tpl?.body || DEFAULT_REMINDER).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
+
+  let delivery = 'link';
+  try {
+    if (await sendViaCloudApi(to, message)) delivery = 'api';
+  } catch (e) {
+    return res.status(502).json({ message: `WhatsApp delivery failed: ${e.message}` });
+  }
+
+  const record = {
+    id: uid(), orgId: m.orgId, branchId: m.branchId, memberId: m.id, memberName: m.name,
+    type: 'payment_reminder', channel: 'WhatsApp', message,
+    status: delivery === 'api' ? 'sent' : 'opened_in_whatsapp',
+    sentBy: req.user.name, sentAt: new Date().toISOString(),
+  };
+  db.notificationsSent.push(record);
+
+  res.status(201).json({
+    delivery, to, amount, message, record,
+    waLink: `https://wa.me/${to}?text=${encodeURIComponent(message)}`,
+  });
+});
+
 export default router;

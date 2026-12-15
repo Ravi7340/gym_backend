@@ -16,6 +16,18 @@ function memberResourceRouter({ collection, writeRoles = WRITE, decorate }) {
     return decorate ? decorate(base) : base;
   };
 
+  // Row-level rule shared by read-one / update / delete (the list applies the same rule):
+  // members only their own rows; trainers only rows they own or for their assigned members.
+  const canTouch = (row, user) => {
+    if (!row || !canAccess(row, user)) return false;
+    if (user.role === ROLES.MEMBER) return row.memberId === user.memberId;
+    if (user.role === ROLES.TRAINER) {
+      const member = db.members.find((m) => m.id === row.memberId);
+      return row.trainerId === user.trainerId || member?.trainerId === user.trainerId;
+    }
+    return true;
+  };
+
   router.get('/', (req, res) => {
     let rows = scopeFilter(data(), req.user);
     if (req.user.role === ROLES.MEMBER) rows = rows.filter((r) => r.memberId === req.user.memberId);
@@ -29,8 +41,7 @@ function memberResourceRouter({ collection, writeRoles = WRITE, decorate }) {
 
   router.get('/:id', (req, res) => {
     const row = data().find((r) => r.id === req.params.id);
-    if (!row || !canAccess(row, req.user)) return res.status(404).json({ message: 'Not found' });
-    if (req.user.role === ROLES.MEMBER && row.memberId !== req.user.memberId) return res.status(403).json({ message: 'Forbidden' });
+    if (!canTouch(row, req.user)) return res.status(404).json({ message: 'Not found' });
     res.json(enrich(row));
   });
 
@@ -51,15 +62,16 @@ function memberResourceRouter({ collection, writeRoles = WRITE, decorate }) {
 
   router.put('/:id', authorize(...writeRoles), (req, res) => {
     const row = data().find((r) => r.id === req.params.id);
-    if (!row || !canAccess(row, req.user)) return res.status(404).json({ message: 'Not found' });
-    const { id, orgId, createdAt, ...rest } = req.body;
+    if (!canTouch(row, req.user)) return res.status(404).json({ message: 'Not found' });
+    // Ownership fields are fixed once created (no moving a record to another member/branch)
+    const { id, orgId, branchId, memberId, createdAt, memberName, memberCode, trainerName, ...rest } = req.body;
     Object.assign(row, rest);
     res.json(enrich(row));
   });
 
   router.delete('/:id', authorize(...writeRoles), (req, res) => {
     const idx = data().findIndex((r) => r.id === req.params.id);
-    if (idx === -1 || !canAccess(data()[idx], req.user)) return res.status(404).json({ message: 'Not found' });
+    if (idx === -1 || !canTouch(data()[idx], req.user)) return res.status(404).json({ message: 'Not found' });
     res.json(data().splice(idx, 1)[0]);
   });
 

@@ -44,6 +44,13 @@ router.get('/', authorize(ROLES.ORG_ADMIN, ROLES.BRANCH_MANAGER), (req, res) => 
   res.json(paginate(list, req.query));
 });
 
+// GET /api/staff/:id — one staff account (same visibility as the directory)
+router.get('/:id', authorize(ROLES.ORG_ADMIN, ROLES.BRANCH_MANAGER), (req, res) => {
+  const u = db.users.find((x) => x.id === req.params.id);
+  if (!u || !STAFF_ROLES.includes(u.role) || !canAccess(u, req.user)) return res.status(404).json({ message: 'Not found' });
+  res.json(decorate(u));
+});
+
 // POST /api/staff — add a staff account
 router.post('/', authorize(ROLES.ORG_ADMIN), (req, res) => {
   const { name, email, password, role, branchId, phone } = req.body;

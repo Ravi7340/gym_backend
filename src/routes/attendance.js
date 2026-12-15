@@ -31,6 +31,7 @@ router.post('/checkin', authorize(...WRITE), (req, res) => {
     date: new Date().toISOString(),
     checkIn: new Date().toTimeString().slice(0, 5),
     method: method || 'Manual',
+    recordedBy: req.user.name, // staff member who checked them in
   };
   db.attendance.push(record);
   res.status(201).json(decorate(record));
@@ -58,6 +59,7 @@ router.post('/qr', authorize(...WRITE), (req, res) => {
   const record = {
     id: uid(), orgId: member.orgId, branchId: member.branchId, memberId: member.id,
     date: new Date().toISOString(), checkIn: new Date().toTimeString().slice(0, 5), method: 'QR Code',
+    recordedBy: req.user.name,
   };
   db.attendance.push(record);
   res.status(201).json(decorate(record));

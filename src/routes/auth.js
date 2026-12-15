@@ -2,7 +2,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import { db, uid, ROLES } from '../data/store.js';
 import { signToken, authenticate } from '../middleware/auth.js';
-import { recordAudit } from '../middleware/audit.js';
+import { recordAudit, requestMeta } from '../middleware/audit.js';
 import { createChallenge, verifyChallenge } from './security.js';
 import { provisionOrgDefaults } from '../data/provisioning.js';
 
@@ -52,7 +52,7 @@ router.post('/login', (req, res) => {
     });
   }
 
-  recordAudit(user, 'LOGIN', 'auth', user.id, `${user.name} signed in`);
+  recordAudit(user, 'LOGIN', 'auth', user.id, `${user.name} signed in`, requestMeta(req));
   res.json({ token: signToken(user), user: profile(user) });
 });
 
@@ -63,7 +63,7 @@ router.post('/verify-2fa', (req, res) => {
   if (!result.ok) return res.status(401).json({ message: result.message });
   const user = db.users.find((u) => u.id === result.userId);
   if (!user) return res.status(401).json({ message: 'User no longer exists' });
-  recordAudit(user, 'LOGIN', 'auth', user.id, `${user.name} signed in (2FA verified)`);
+  recordAudit(user, 'LOGIN', 'auth', user.id, `${user.name} signed in (2FA verified)`, requestMeta(req));
   res.json({ token: signToken(user), user: profile(user) });
 });
 

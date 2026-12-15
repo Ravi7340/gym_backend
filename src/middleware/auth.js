@@ -51,21 +51,24 @@ export function tenantScope(user) {
 }
 
 // Filter a collection down to what the current user is allowed to see.
-export function scopeFilter(collection, user) {
+// branchField: which field holds the row's branch. Normally 'branchId'; for the
+// branches collection itself it is 'id' (a branch belongs to itself). Pass null for
+// org-wide records (e.g. membership plans) that every branch of the org shares.
+export function scopeFilter(collection, user, branchField = 'branchId') {
   const scope = tenantScope(user);
   return collection.filter((row) => {
     if (scope.orgId !== undefined && row.orgId !== scope.orgId) return false;
-    if (scope.branchId !== undefined && row.branchId !== scope.branchId) return false;
+    if (branchField && scope.branchId !== undefined && row[branchField] !== scope.branchId) return false;
     return true;
   });
 }
 
 // Guard a single record: returns true if the user may access it.
-export function canAccess(row, user) {
+export function canAccess(row, user, branchField = 'branchId') {
   if (user.role === ROLES.PLATFORM_ADMIN) return true;
   if (row.orgId !== user.orgId) return false;
-  if ([ROLES.BRANCH_MANAGER, ROLES.RECEPTIONIST, ROLES.TRAINER, ROLES.MEMBER].includes(user.role)) {
-    return row.branchId === user.branchId;
+  if (branchField && [ROLES.BRANCH_MANAGER, ROLES.RECEPTIONIST, ROLES.TRAINER, ROLES.MEMBER].includes(user.role)) {
+    return row[branchField] === user.branchId;
   }
   return true;
 }

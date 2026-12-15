@@ -375,6 +375,8 @@ const TEMPLATES = [
     body: '{{gym}}: Hi {{name}}, your membership expires in {{days}} days. Renew today!' },
   { key: 'payment_due', name: 'Payment Due', channel: 'Email', subject: 'Payment reminder',
     body: 'Dear {{name}}, a payment of {{amount}} is pending on your account at {{gym}}. Please clear it at your earliest convenience.' },
+  { key: 'payment_reminder', name: 'Payment Reminder', channel: 'WhatsApp', subject: 'Payment reminder',
+    body: 'Hi {{name}}, this is a reminder from {{gym}}: a payment of {{amount}} for your {{plan}} membership is due{{due}}. Please clear it at the front desk or reply here to pay online. Thank you! 💪' },
   { key: 'birthday', name: 'Birthday Wish', channel: 'WhatsApp', subject: 'Happy Birthday!',
     body: 'Happy Birthday {{name}}! 🎉 Wishing you a strong and healthy year ahead from all of us at {{gym}}.' },
   { key: 'class_reminder', name: 'Class Reminder', channel: 'SMS', subject: '',
@@ -436,6 +438,12 @@ function migrate() {
   if (!Array.isArray(db.classBookings)) { db.classBookings = []; changed = true; }
   // First time the booking feature lands on an existing DB, add demo bookings.
   if (db.classBookings.length === 0 && db.classes.length > 0) { seedBookings(); changed = true; }
+  // WhatsApp payment-reminder template (added after initial release)
+  if (!db.notificationTemplates.some((t) => t.key === 'payment_reminder')) {
+    const t = TEMPLATES.find((x) => x.key === 'payment_reminder');
+    db.notificationTemplates.push({ id: uid(), ...t, createdAt: new Date().toISOString() });
+    changed = true;
+  }
   return changed;
 }
 

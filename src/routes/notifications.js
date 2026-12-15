@@ -1,6 +1,6 @@
 import express from 'express';
 import { db, uid, ROLES } from '../data/store.js';
-import { authorize, scopeFilter } from '../middleware/auth.js';
+import { authorize, scopeFilter, canAccess } from '../middleware/auth.js';
 
 const router = express.Router();
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -74,13 +74,24 @@ router.get('/', authorize(...STAFF), (req, res) => {
 // History of sent notifications
 router.get('/sent', authorize(...STAFF), (req, res) => {
   res.json(scopeFilter(db.notificationsSent, req.user)
-    .sort((a, b) => new Date(b.sentAt) - new Date(a.sentAt)).slice(0, 100));
+    .sort((a, b) => new Date(b.sentAt) - new Date(a.sentAt)).slice(0, 100)
+    .map((n) => ({ ...n, memberMobile: db.members.find((m) => m.id === n.memberId)?.mobile || null })));
+});
+
+// One sent notification (same visibility as the history list)
+router.get('/sent/:id', authorize(...STAFF), (req, res) => {
+  const n = db.notificationsSent.find((x) => x.id === req.params.id);
+  if (!n || !canAccess(n, req.user)) return res.status(404).json({ message: 'Not found' });
+  res.json({ ...n, memberMobile: db.members.find((m) => m.id === n.memberId)?.mobile || null });
 });
 
 // Send (simulated) a notification
 router.post('/send', authorize(ROLES.ORG_ADMIN, ROLES.BRANCH_MANAGER, ROLES.RECEPTIONIST), (req, res) => {
   const { memberId, channel, message, type } = req.body;
   const member = db.members.find((m) => m.id === memberId);
+  // Only members this user can see (no messaging/logging another gym's or branch's members)
+  if (!member || !canAccess(member, req.user)) return res.status(404).json({ message: 'Member not found' });
+  if (!String(message || '').trim()) return res.status(400).json({ message: 'Message is empty' });
   const record = {
     id: uid(), orgId: req.user.orgId, branchId: member?.branchId || req.user.branchId,
     memberId, memberName: member?.name || 'Member', type: type || 'manual',
@@ -94,7 +105,10 @@ router.post('/send', authorize(ROLES.ORG_ADMIN, ROLES.BRANCH_MANAGER, ROLES.RECE
 // Send all of a given type at once
 router.post('/send-bulk', authorize(ROLES.ORG_ADMIN, ROLES.BRANCH_MANAGER), (req, res) => {
   const { items } = req.body; // [{memberId, channel, message, type}]
-  const sent = (items || []).map((it) => {
+  const sent = (items || []).filter((it) => {
+    const m = db.members.find((x) => x.id === it.memberId);
+    return m && canAccess(m, req.user);
+  }).map((it) => {
     const member = db.members.find((m) => m.id === it.memberId);
     const record = {
       id: uid(), orgId: req.user.orgId, branchId: member?.branchId || req.user.branchId,
